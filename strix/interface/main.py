@@ -436,6 +436,23 @@ def main() -> None:
         _force_utf8_streams()
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
+    # Smoke-test hook: verify that the (frozen) bundle can import the optional
+    # Windows tray dependencies without starting the full application.
+    if os.environ.get("STRIX_CHECK_TRAY") == "1":
+        try:
+            from strix.interface.gui.tray import tray_available
+
+            if tray_available():
+                print("tray ok")
+                raise SystemExit(0)
+            print("tray unavailable")
+            raise SystemExit(1)
+        except SystemExit:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            print(f"tray import failed: {exc}")
+            raise SystemExit(1)
+
     setup_console_logging()
 
     if len(sys.argv) == 2 and sys.argv[1] in ("-h", "--help"):
