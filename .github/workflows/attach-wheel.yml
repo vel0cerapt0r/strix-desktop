@@ -1,0 +1,39 @@
+name: Attach wheel to release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  wheel:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: v1.8.1
+          persist-credentials: false
+
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00  # v6.0.0
+        with:
+          go-version: '1.24.x'
+          cache: false
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          enable-cache: false
+
+      - name: Build wheel
+        env:
+          STRIX_WHEEL_PLATFORM_TAG: manylinux_2_17_x86_64
+        run: |
+          uv sync --frozen
+          uv build --wheel
+          ls -l dist/
+
+      - name: Attach wheel to v1.8.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v1.8.1 dist/*.whl --clobber --repo "${{ github.repository }}"
