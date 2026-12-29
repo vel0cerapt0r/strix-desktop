@@ -4,9 +4,10 @@
     Short smoke test for a built Strix Windows exe.
 
 .DESCRIPTION
-    Checks that the exe answers on the command line and that `strix gui` starts
-    the local web UI. The desktop window and the tray icon cannot be checked from
-    a script, so this test only proves that the process starts and serves pages.
+    Checks that the exe answers on the command line, that the frozen bundle can
+    import the Windows tray dependencies, and that `strix gui` starts the local
+    web UI and authorizes a session through its printed URL. The desktop window
+    and the tray icon itself cannot be checked from a script.
 
 .EXAMPLE
     pwsh -NoProfile -File scripts/smoke_windows.ps1 -Exe dist\strix.exe
@@ -31,6 +32,19 @@ if (-not (Test-Path -LiteralPath $Exe)) {
 
 $ExePath = (Resolve-Path -LiteralPath $Exe).Path
 Write-Host "exe: $ExePath ($((Get-Item -LiteralPath $ExePath).Length) bytes)"
+
+# 0. The frozen bundle can import the optional Windows tray dependencies.
+$env:STRIX_CHECK_TRAY = "1"
+$trayOut = (& $ExePath 2>&1 | Out-String)
+$trayExit = $LASTEXITCODE
+Remove-Item Env:\STRIX_CHECK_TRAY -ErrorAction SilentlyContinue
+if ($trayExit -ne 0) {
+    Fail "tray dependency check exited with $trayExit`n$trayOut"
+}
+if ($trayOut -notmatch "tray ok") {
+    Fail "tray dependencies are not available in the bundle`n$trayOut"
+}
+Write-Host "ok: tray dependencies import"
 
 # 1. The exe answers and lists the gui command.
 $help = (& $ExePath --help 2>&1 | Out-String)
@@ -83,7 +97,7 @@ try {
     }
 } finally {
     if (-not $proc.HasExited) {
-        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        # Keep the process alive for the authorized-URL checks below.
     }
 }
 
@@ -93,12 +107,73 @@ if ($stderr) { Write-Host "--- stderr ---`n$stderr" }
 
 if (-not $served) {
     Write-Host "--- stdout ---`n$stdout"
+    if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
     Fail "the web UI did not answer on port $Port"
 }
 if ($stdout -notmatch "Strix web UI:") {
     Write-Host "--- stdout ---`n$stdout"
+    if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
     Fail "the exe did not print its web UI address"
 }
 Write-Host "ok: strix gui serves http://127.0.0.1:$Port/"
+
+# 4. The authorized URL printed by the process actually authorizes a session.
+if ($stdout -notmatch "Strix web UI:\s*(\S+)") {
+    if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+    Fail "could not parse the authorized web UI URL`n$stdout"
+}
+$authUrl = $Matches[1].Trim()
+if ($authUrl -notmatch "^http://127\.0\.0\.1:$Port/\?token=") {
+    if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+    Fail "authorized URL does not point at port $Port`n$authUrl"
+}
+
+$session = $null
+try {
+    $authResp = Invoke-WebRequest -Uri $authUrl -UseBasicParsing -SessionVariable session -TimeoutSec 10
+    if ($authResp.StatusCode -ne 200) {
+        throw "status $($authResp.StatusCode)"
+    }
+} catch {
+    if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+    Fail "authorized URL did not answer with HTTP 200`n$_"
+}
+
+# The session cookie minted by the authorized URL must unlock a protected endpoint.
+try {
+    $setupResp = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/setup" -UseBasicParsing -WebSession $session -TimeoutSec 10
+    if ($setupResp.StatusCode -ne 200) {
+        throw "status $($setupResp.StatusCode)"
+    }
+    if ($setupResp.Content -notmatch "can_setup") {
+        throw "unexpected body: $($setupResp.Content)"
+    }
+} catch {
+    if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+    Fail "authorized session did not unlock /api/setup`n$_"
+}
+Write-Host "ok: authorized URL mints a working session"
+
+# A caller without the session capability must still be rejected.
+$anonStatus = 0
+try {
+    $anonResp = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/setup" -UseBasicParsing -TimeoutSec 10
+    $anonStatus = [int]$anonResp.StatusCode
+} catch {
+    if ($_.Exception.Response) {
+        $anonStatus = [int]$_.Exception.Response.StatusCode
+    } else {
+        $anonStatus = 0
+    }
+}
+if ($anonStatus -ne 403) {
+    if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+    Fail "unauthorized /api/setup returned $anonStatus instead of 403"
+}
+Write-Host "ok: unauthorized requests are rejected"
+
+if (-not $proc.HasExited) {
+    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+}
 Write-Host "note: the desktop window and the tray icon are not checked by this script"
 Write-Host "PASS"
