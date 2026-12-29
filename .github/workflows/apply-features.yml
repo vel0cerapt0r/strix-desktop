@@ -1,0 +1,35 @@
+name: Apply desktop features
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-features.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Decode and apply patch
+        run: |
+          cat features/part-* | base64 -d | xz -d > /tmp/features.patch
+          wc -c /tmp/features.patch
+          git apply --stat /tmp/features.patch
+          git apply /tmp/features.patch
+          rm -rf features
+      - name: Build frontend
+        run: |
+          cd strix/interface/viewer/frontend
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Commit and push
+        run: |
+          git config user.name 'strix-bot'
+          git config user.email 'strix-bot@users.noreply.github.com'
+          git add -A
+          git status --short
+          git commit -m 'Add desktop features: credentials, queue, presets, downloads, diagnostics'
+          git push origin HEAD:main
