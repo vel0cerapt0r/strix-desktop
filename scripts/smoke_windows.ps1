@@ -145,7 +145,7 @@ try {
     if ($setupResp.StatusCode -ne 200) {
         throw "status $($setupResp.StatusCode)"
     }
-    if ($setupResp.Content -notmatch "can_setup") {
+    if ($setupResp.Content -notmatch "setup_mode") {
         throw "unexpected body: $($setupResp.Content)"
     }
 } catch {
