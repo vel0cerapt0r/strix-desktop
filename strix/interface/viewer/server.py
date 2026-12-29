@@ -128,6 +128,10 @@ class _ViewerState:
         setup_state: Callable[[], dict[str, Any]] | None = None,
         setup_command: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
         history_unlocked: bool = False,
+        shutdown: Callable[[], None] | None = None,
+        presets: Callable[[], dict[str, Any]] | None = None,
+        diagnostics: Callable[[], str] | None = None,
+        update_info: Callable[[], dict[str, Any] | None] | None = None,
     ) -> None:
         self.run_dir = run_dir
         self.assets_dir = assets_dir
@@ -149,6 +153,12 @@ class _ViewerState:
         # form state and setup_command receives setup.* controller commands.
         self.setup_state = setup_state
         self.setup_command = setup_command
+        # Desktop-only extras: stop the process, saved presets, a diagnostics
+        # dump, and the cached update notice.
+        self.shutdown = shutdown
+        self.presets = presets
+        self.diagnostics = diagnostics
+        self.update_info = update_info
         # Desktop mode is local-first: its session may browse run history
         # without the email verification that gates an exposed viewer port.
         self.history_unlocked = history_unlocked
@@ -202,7 +212,7 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 logger.exception("viewer request failed: %s", path)
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal error"})
 
-        def do_POST(self) -> None:
+        def do_POST(self) -> None:  # noqa: PLR0912 - one branch per fixed route
             path = urlsplit(self.path).path
             try:
                 if path == "/api/event":
@@ -221,6 +231,8 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                     self._handle_steer()
                 elif path == "/api/approvals/decide":
                     self._handle_approval_decision()
+                elif path == "/api/shutdown" and state.shutdown is not None:
+                    self._handle_shutdown()
                 elif path.startswith("/api/setup/") and state.setup_command is not None:
                     self._handle_setup()
                 else:
@@ -300,15 +312,39 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
             if path == "/api/auth/status":
                 self._handle_auth_status()
                 return True
+            if path in {"/api/update", "/api/presets", "/api/diagnostics"}:
+                self._handle_desktop_file(path)
+                return True
             if path != "/api/setup":
                 return False
+            self._handle_setup_state()
+            return True
+
+        def _handle_setup_state(self) -> None:
             if state.setup_state is None:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "unknown endpoint"})
             elif not self._has_session():
                 self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
             else:
                 self._send_json(HTTPStatus.OK, state.setup_state())
-            return True
+
+        def _handle_desktop_file(self, path: str) -> None:
+            if path == "/api/update":
+                info = state.update_info() if state.update_info is not None else None
+                self._send_json(HTTPStatus.OK, {"update": info})
+                return
+            if not self._has_session():
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+            elif path == "/api/presets" and state.presets is not None:
+                self._send_json(HTTPStatus.OK, state.presets())
+            elif path == "/api/diagnostics" and state.diagnostics is not None:
+                self._send_download(
+                    state.diagnostics().encode("utf-8"),
+                    "text/plain; charset=utf-8",
+                    "strix-diagnostics.txt",
+                )
+            else:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "unknown endpoint"})
 
         def _resolve_requested_run(
             self, active_run_dir: Path | None, run_param: str | None
@@ -376,6 +412,9 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
             same_run = active_run_dir is not None and run_dir.resolve() == active_run_dir.resolve()
             if not same_run and not (auth.is_verified() or state.history_unlocked):
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unverified"})
+                return
+            if path == "/api/report/download":
+                self._handle_report_download(run_dir, query)
                 return
             self._handle_run_api(path, run_dir, same_run=same_run)
 
@@ -552,16 +591,78 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 return
             self._send_json(HTTPStatus.OK, {"ok": True})
 
+        def _handle_shutdown(self) -> None:
+            if not self._has_session():
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+                return
+            self._send_json(HTTPStatus.OK, {"ok": True})
+            assert state.shutdown is not None  # guarded by the route
+            state.shutdown()
+
+        def _handle_report_download(self, run_dir: Path, query: dict[str, list[str]]) -> None:
+            """Save the report as a local file instead of emailing it."""
+            fmt = (query.get("format") or ["pdf"])[0]
+            if fmt not in {"pdf", "md"}:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_format"})
+                return
+            run_name = str(read_run_summary(run_dir).get("run_name") or run_dir.name)
+            if fmt == "md":
+                markdown = read_report_markdown(run_dir)
+                self._send_download(
+                    markdown.encode("utf-8"),
+                    "text/markdown; charset=utf-8",
+                    f"strix-report-{run_name}.md",
+                )
+                return
+            if not read_run_summary(run_dir).get("finished", False):
+                self._send_json(HTTPStatus.CONFLICT, {"error": "run_not_finished"})
+                return
+            from strix.interface.viewer.report_pdf import build_encrypted_report
+
+            pdf_bytes, password, filename = build_encrypted_report(run_dir)
+            self._send_download(
+                pdf_bytes,
+                "application/pdf",
+                filename,
+                extra_headers={"X-Report-Password": password},
+            )
+
+        def _send_download(
+            self,
+            body: bytes,
+            content_type: str,
+            filename: str,
+            *,
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            for name, value in (extra_headers or {}).items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+
         # Setup routes exposed only in desktop (gui) mode. Each maps to one
-        # TuiController command, so the same rules apply as in the terminal UI.
+        # TuiController command (or a GuiRuntime command), so the same rules
+        # apply as in the terminal UI.
         _SETUP_ROUTES: ClassVar[dict[str, str]] = {
             "/api/setup/target": "setup.add_target",
             "/api/setup/remove-target": "setup.remove_target",
             "/api/setup/instruction": "setup.set_instruction",
             "/api/setup/model": "setup.set_model",
+            "/api/setup/credentials": "setup.set_credentials",
             "/api/setup/start": "setup.start",
+            "/api/setup/stop": "setup.stop",
             "/api/setup/confirm-mount": "setup.confirm_mount",
             "/api/setup/new": "setup.new",
+            "/api/setup/queue": "setup.queue",
+            "/api/setup/pick-folder": "setup.pick_folder",
+            "/api/setup/repeat": "setup.repeat",
+            "/api/setup/preset": "setup.save_preset",
+            "/api/setup/preset/apply": "setup.apply_preset",
+            "/api/setup/preset/delete": "setup.delete_preset",
         }
 
         def _handle_setup(self) -> None:
@@ -730,6 +831,10 @@ def serve(
     setup_state: Callable[[], dict[str, Any]] | None = None,
     setup_command: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     history_unlocked: bool = False,
+    shutdown: Callable[[], None] | None = None,
+    presets: Callable[[], dict[str, Any]] | None = None,
+    diagnostics: Callable[[], str] | None = None,
+    update_info: Callable[[], dict[str, Any] | None] | None = None,
 ) -> tuple[ThreadingHTTPServer, str, str]:
     """Start the viewer server on a background thread; return (server, url, token).
 
@@ -765,6 +870,10 @@ def serve(
         setup_state=setup_state,
         setup_command=setup_command,
         history_unlocked=history_unlocked,
+        shutdown=shutdown,
+        presets=presets,
+        diagnostics=diagnostics,
+        update_info=update_info,
     )
     handler = _make_handler(state)
 

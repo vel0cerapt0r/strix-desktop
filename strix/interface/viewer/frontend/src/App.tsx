@@ -9,7 +9,9 @@ import {
   Rocket,
   ArrowUpRight,
   Building2,
+  Download,
   History,
+  Square,
 } from "lucide-react";
 import type { Vulnerability, VulnerabilitySeverity } from "@/types/issues";
 import { SEVERITY_COLORS } from "@/types/issues";
@@ -29,16 +31,21 @@ import {
   fetchCapabilities,
   fetchRunSummary,
   fetchRuns,
+  downloadReport,
   fetchSetup,
   fetchTranscript,
+  fetchUpdate,
   fetchVulnerabilities,
   forgetAuth,
   parseMcpConnectionStatus,
+  repeatRun,
   requestNewScan,
+  stopScan,
   type AuthStatus,
   type LoadedRun,
   type RunsPayload,
   type SetupState,
+  type UpdateInfo,
 } from "@/data/serverSource";
 import { SIGNUP_URL, DEMO_URL, ctaUrl, trackCta } from "@/lib/cta";
 import { runTitle } from "@/lib/target-utils";
@@ -77,6 +84,9 @@ export default function App() {
   const [capsLoaded, setCapsLoaded] = useState(false);
   const [canSetup, setCanSetup] = useState(false);
   const [setup, setSetup] = useState<SetupState | null>(null);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  // Set when the user opens the new-scan form from a run view (also queues).
+  const [showNewScan, setShowNewScan] = useState(false);
 
   const refreshAuth = useCallback(async () => {
     try {
@@ -97,6 +107,7 @@ export default function App() {
   useEffect(() => {
     void refreshAuth();
     void refreshRuns();
+    void fetchUpdate().then(setUpdate);
     // Capabilities never change over a session, so fetch once on mount.
     fetchCapabilities()
       .then((caps) => {
@@ -211,6 +222,45 @@ export default function App() {
     finishedRef.current = false;
   }, [showSetup]);
 
+  // A new run (first scan or queued scan) replaces the run the view shows.
+  const lastActiveRunId = useRef<string | null>(null);
+  useEffect(() => {
+    const id = setup?.active_run_id ?? null;
+    if (id === lastActiveRunId.current) return;
+    lastActiveRunId.current = id;
+    if (!id) return;
+    finishedRef.current = false;
+    setActiveRun(null);
+    setRun(null);
+    setSelectedId(null);
+    setError(null);
+  }, [setup?.active_run_id]);
+
+  // Desktop notifications: tell the user from a background tab.
+  const prevFinishedRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    const finished = run?.finished ?? null;
+    if (finished === null) {
+      prevFinishedRef.current = null;
+      return;
+    }
+    if (finished && prevFinishedRef.current === false) {
+      if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+        new Notification("Strix scan finished", {
+          body: "Open Strix to review the results.",
+        });
+      }
+    }
+    prevFinishedRef.current = finished;
+  }, [run?.finished]);
+
+  useEffect(() => {
+    if (showSetup || showNewScan) document.title = "New scan · Strix";
+    else if (run && !run.finished) document.title = "Scan running · Strix";
+    else if (run?.finished) document.title = "Scan finished · Strix";
+    else document.title = "Strix";
+  }, [run, showSetup, showNewScan]);
+
   const counts = useMemo(
     () => (run ? severityCounts(run.vulnerabilities) : null),
     [run]
@@ -309,6 +359,12 @@ export default function App() {
   }, [refreshAuth, refreshRuns]);
 
   const startNewScan = useCallback(async () => {
+    setError(null);
+    if (setup?.scan_running) {
+      // The server cannot reset setup mid-scan; the form queues the next scan.
+      setShowNewScan(true);
+      return;
+    }
     const res = await requestNewScan();
     if (!res.ok) {
       setError(res.error);
@@ -316,14 +372,47 @@ export default function App() {
     }
     setActiveRun(null);
     setRun(null);
-    setError(null);
     setSelectedId(null);
     setView("overview");
     await refreshSetup();
-  }, [refreshSetup]);
+  }, [refreshSetup, setup?.scan_running]);
 
-  if (showSetup && setup) {
-    return <NewScanView setup={setup} onRefresh={refreshSetup} />;
+  const repeatPastRun = useCallback(
+    async (name: string) => {
+      const res = await repeatRun(name);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setView("overview");
+      await refreshSetup();
+    },
+    [refreshSetup]
+  );
+
+  const stopCurrentScan = useCallback(async () => {
+    const res = await stopScan();
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    await refreshSetup();
+    await refreshRuns();
+  }, [refreshSetup, refreshRuns]);
+
+  if ((showSetup || showNewScan) && setup) {
+    return (
+      <NewScanView
+        setup={setup}
+        onRefresh={refreshSetup}
+        update={update}
+        onClose={showNewScan && run ? () => setShowNewScan(false) : undefined}
+        onDone={() => {
+          setShowNewScan(false);
+          void refreshSetup();
+        }}
+      />
+    );
   }
 
   return (
@@ -371,6 +460,15 @@ export default function App() {
             </a>
             {run && <LiveIndicator finished={run.finished} />}
             <div className="ml-auto flex items-center gap-3">
+              {canSetup && run && !run.finished && (
+                <button
+                  onClick={() => void stopCurrentScan()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-1.5 text-xs font-semibold text-red-300 transition-colors hover:border-red-500/60"
+                >
+                  <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                  Stop scan
+                </button>
+              )}
               {runs && !runs.locked && runs.runs.length > 0 && (
                 <RunSwitcher
                   runs={runs}
@@ -394,6 +492,15 @@ export default function App() {
         </div>
 
         <div className="max-w-[88rem] mx-auto px-3 sm:px-6 py-8 sm:py-12 space-y-6">
+          {canSetup && update && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2">
+              <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-400" aria-hidden="true" />
+              <p className="text-sm text-amber-200">
+                A new version of Strix is available: {update.current} → {update.latest}. Run{" "}
+                <code className="font-mono text-amber-100">{update.command}</code> to update.
+              </p>
+            </div>
+          )}
           {error && !run && view !== "history" && view !== "email" && (
             <div className="rounded-lg px-4 py-3 flex gap-3 items-start border border-red-500/30 bg-red-500/5">
               <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-red-400" aria-hidden="true" />
@@ -435,6 +542,7 @@ export default function App() {
                 activeRun={activeRun}
                 onSelectRun={selectRun}
                 onVerified={() => void onPastRunsVerified()}
+                onRepeat={canSetup ? (name) => void repeatPastRun(name) : undefined}
               />
             </div>
           ) : !run && !error ? (
@@ -470,6 +578,7 @@ export default function App() {
                   reportMarkdown={run.reportMarkdown}
                   raw={run.raw}
                   finished={run.finished}
+                  runName={activeRun}
                   onOpenEmail={openEmailFromOverview}
                 />
               ) : view === "agents" && agentCount > 0 ? (
@@ -730,6 +839,58 @@ function EmailReportCta({ onOpenEmail }: { onOpenEmail: () => void }) {
   );
 }
 
+function LocalReportDownload({ runName }: { runName: string | null }) {
+  const [busy, setBusy] = useState<"pdf" | "md" | null>(null);
+  const [password, setPassword] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const download = async (format: "pdf" | "md") => {
+    if (busy) return;
+    setBusy(format);
+    setError(null);
+    setPassword(null);
+    const res = await downloadReport(format, runName);
+    if (!res.ok) setError(res.error ?? "Download failed");
+    else if (res.password) setPassword(res.password);
+    setBusy(null);
+  };
+
+  return (
+    <div className="rounded-xl border border-[#222] bg-[rgba(255,255,255,0.02)] p-4 space-y-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold text-white">Download the report locally</p>
+          <p className="mt-0.5 text-xs text-[#888]">
+            Save an encrypted PDF or Markdown file to this computer. No email needed.
+          </p>
+        </div>
+        <button
+          onClick={() => void download("pdf")}
+          disabled={busy !== null}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-black transition-opacity hover:opacity-90 disabled:opacity-50"
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          {busy === "pdf" ? "Preparing…" : "Download PDF"}
+        </button>
+        <button
+          onClick={() => void download("md")}
+          disabled={busy !== null}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#3a3a3a] bg-[rgba(255,255,255,0.05)] px-3 py-1.5 text-xs text-white transition-colors hover:border-[#555] disabled:opacity-50"
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          {busy === "md" ? "Preparing…" : "Markdown"}
+        </button>
+      </div>
+      {password && (
+        <p className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 font-mono text-xs text-emerald-200">
+          PDF password: {password}
+        </p>
+      )}
+      {error && <p className="text-xs text-red-300">{error}</p>}
+    </div>
+  );
+}
+
 function OverviewTab({
   summary,
   counts,
@@ -737,6 +898,7 @@ function OverviewTab({
   reportMarkdown,
   raw,
   finished,
+  runName,
   onOpenEmail,
 }: {
   summary: ParsedRunSummary;
@@ -745,6 +907,7 @@ function OverviewTab({
   reportMarkdown: string | null;
   raw: Record<string, unknown>;
   finished: boolean;
+  runName: string | null;
   onOpenEmail: () => void;
 }) {
   const sections = (
@@ -775,6 +938,12 @@ function OverviewTab({
       {finished && (
         <div className="animate-card-in">
           <EmailReportCta onOpenEmail={onOpenEmail} />
+        </div>
+      )}
+
+      {finished && (
+        <div className="animate-card-in">
+          <LocalReportDownload runName={runName} />
         </div>
       )}
 

@@ -475,6 +475,9 @@ def main() -> None:
 
     # `strix gui` serves the desktop web UI: the scan arguments stay at their
     # defaults and the start screen asks for target, instruction, and model.
+    # The Windows binary starts in that mode when launched without arguments.
+    if len(sys.argv) == 1 and sys.platform == "win32" and is_binary_install():
+        sys.argv.append("gui")
     gui_options: argparse.Namespace | None = None
     if len(sys.argv) > 1 and sys.argv[1] == "gui":
         from strix.interface.gui.cli import parse_gui_options
@@ -496,9 +499,12 @@ def main() -> None:
     if args.resume_picker:
         _pick_run_to_resume(args)
 
-    check_docker_installed()
-    pull_docker_image()
-    validate_environment()
+    # The desktop UI shows environment problems on its start screen instead
+    # of exiting before the window opens.
+    if gui_options is None:
+        check_docker_installed()
+        pull_docker_image()
+        validate_environment()
 
     # Everything below imports the scan engine; do not race the warm-up thread.
     wait_for_import_warmup()

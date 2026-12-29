@@ -270,18 +270,76 @@ export interface SetupMessage {
   level: string;
 }
 
+export interface EnvironmentIssue {
+  id: string;
+  label: string;
+  ok: boolean;
+  blocking: boolean;
+  detail: string;
+  fix: string;
+}
+
+export interface EnvironmentState {
+  docker: boolean;
+  image_present: boolean | null;
+  ok: boolean;
+  issues: EnvironmentIssue[];
+}
+
+export interface ScanPreset {
+  name: string;
+  targets: string[];
+  instruction: string;
+  model: string;
+}
+
+export interface QueuedScan {
+  targets: string[];
+  instruction: string;
+  model: string;
+}
+
 export interface SetupState {
   scan_started: boolean;
+  scan_running: boolean;
+  active_run_id: string | null;
   targets: string[];
   working_dir: string;
   pending_mount: string;
   instruction: string;
   model: string;
   model_options: string[];
+  has_api_key: boolean;
+  api_base: string;
   scan_mode: string;
   messages: SetupMessage[];
   error: string | null;
   has_run: boolean;
+  queue: QueuedScan | null;
+  environment: EnvironmentState | null;
+}
+
+function parseEnvironment(value: unknown): EnvironmentState | null {
+  if (!value || typeof value !== "object") return null;
+  const obj = value as Record<string, unknown>;
+  const issues = Array.isArray(obj.issues)
+    ? obj.issues
+        .filter((issue): issue is Record<string, unknown> => !!issue && typeof issue === "object")
+        .map((issue) => ({
+          id: String(issue.id ?? ""),
+          label: String(issue.label ?? ""),
+          ok: issue.ok === true,
+          blocking: issue.blocking === true,
+          detail: String(issue.detail ?? ""),
+          fix: String(issue.fix ?? ""),
+        }))
+    : [];
+  return {
+    docker: obj.docker === true,
+    image_present: typeof obj.image_present === "boolean" ? obj.image_present : null,
+    ok: obj.ok === true,
+    issues,
+  };
 }
 
 /** GET /api/setup. The desktop start screen state (``strix gui`` only). */
@@ -307,10 +365,16 @@ export async function fetchSetup(): Promise<SetupState> {
     model_options: Array.isArray(obj.model_options)
       ? obj.model_options.map((m) => String(m))
       : [],
+    has_api_key: obj.has_api_key === true,
+    api_base: typeof obj.api_base === "string" ? obj.api_base : "",
     scan_mode: typeof obj.scan_mode === "string" ? obj.scan_mode : "deep",
     messages,
     error: typeof obj.error === "string" && obj.error ? obj.error : null,
     has_run: obj.has_run === true,
+    scan_running: obj.scan_running === true,
+    active_run_id: typeof obj.active_run_id === "string" ? obj.active_run_id : null,
+    queue: obj.queue && typeof obj.queue === "object" ? (obj.queue as QueuedScan) : null,
+    environment: parseEnvironment(obj.environment),
   };
 }
 
@@ -344,6 +408,98 @@ export const confirmSetupMount = (approved: boolean) =>
   setupPost("/api/setup/confirm-mount", { approved });
 
 export const requestNewScan = () => setupPost("/api/setup/new", {});
+
+export const setSetupCredentials = (apiKey: string, apiBase: string) =>
+  setupPost("/api/setup/credentials", { api_key: apiKey, api_base: apiBase });
+
+export const stopScan = () => setupPost("/api/setup/stop", {});
+
+export const repeatRun = (run: string) => setupPost("/api/setup/repeat", { run });
+
+export const applyPreset = (name: string) => setupPost("/api/setup/preset/apply", { name });
+
+export const deletePreset = (name: string) =>
+  setupPost("/api/setup/preset/delete", { name });
+
+export const savePreset = (
+  name: string,
+  targets: string[],
+  instruction: string,
+  model: string
+) => setupPost("/api/setup/preset", { name, targets, instruction, model });
+
+export const queueSetupScan = (targets: string[], instruction: string, model: string) =>
+  setupPost("/api/setup/queue", { targets, instruction, model });
+
+export async function pickFolder(): Promise<string> {
+  const { ok, data } = await postJson("/api/setup/pick-folder", {});
+  return ok && typeof data.path === "string" ? data.path : "";
+}
+
+export async function fetchPresets(): Promise<ScanPreset[]> {
+  try {
+    const obj = (await getJson("/api/presets")) as { presets?: unknown };
+    return Array.isArray(obj.presets) ? (obj.presets as ScanPreset[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  command: string;
+}
+
+export async function fetchUpdate(): Promise<UpdateInfo | null> {
+  try {
+    const obj = (await getJson("/api/update")) as { update?: UpdateInfo | null };
+    return obj.update ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function shutdownApp(): Promise<boolean> {
+  const { ok } = await postJson("/api/shutdown", {});
+  return ok;
+}
+
+/** Download the run report locally; returns the PDF password (empty for Markdown). */
+export async function downloadReport(
+  format: "pdf" | "md",
+  runName?: string | null
+): Promise<{ ok: boolean; error?: string; password?: string }> {
+  const query = new URLSearchParams({ format });
+  if (runName) query.set("run", runName);
+  try {
+    const res = await fetch(`/api/report/download?${query.toString()}`, { cache: "no-store" });
+    if (!res.ok) {
+      let error = `download failed (${res.status})`;
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body.error) error = body.error;
+      } catch {
+        /* not JSON */
+      }
+      return { ok: false, error };
+    }
+    const disposition = res.headers.get("Content-Disposition") || "";
+    const match = /filename="([^"]+)"/.exec(disposition);
+    const filename = match ? match[1] : `strix-report.${format}`;
+    const blob = await res.blob();
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(link.href);
+    return { ok: true, password: res.headers.get("X-Report-Password") ?? undefined };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "download failed" };
+  }
+}
 
 /** POST /api/agents/steer. Sends a steering instruction to a running agent. */
 export async function steerAgent(agentId: string, message: string): Promise<SteerResult> {

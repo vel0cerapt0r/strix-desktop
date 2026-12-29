@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { History, ChevronRight, Terminal } from "lucide-react";
+import { History, ChevronRight, RotateCcw, Terminal } from "lucide-react";
 import type { RunListEntry, RunsPayload, RunSeverityCounts } from "@/data/serverSource";
 import { runTitle } from "@/lib/target-utils";
 import { trackCta } from "@/lib/cta";
@@ -74,6 +74,7 @@ interface PastRunsViewProps {
   activeRun: string | null;
   onSelectRun: (name: string) => void;
   onVerified: () => void;
+  onRepeat?: (name: string) => void;
 }
 
 export default function PastRunsView({
@@ -81,6 +82,7 @@ export default function PastRunsView({
   activeRun,
   onSelectRun,
   onVerified,
+  onRepeat,
 }: PastRunsViewProps) {
   const count = runs?.count ?? 0;
   const [showVerify, setShowVerify] = useState(false);
@@ -140,9 +142,17 @@ export default function PastRunsView({
         const date = formatTimeAgo(run.start_time) ?? formatTimeAgo(run.end_time);
         const title = runTitle(run.target, run.name);
         return (
-          <button
+          <div
             key={run.name}
+            role="button"
+            tabIndex={0}
             onClick={() => onSelectRun(run.name)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onSelectRun(run.name);
+              }
+            }}
             className={`animate-card-in group flex w-full cursor-pointer items-center gap-4 rounded-lg border px-4 py-3 text-left transition-colors ${
               active
                 ? "border-[#444] bg-[rgba(255,255,255,0.04)]"
@@ -167,8 +177,21 @@ export default function PastRunsView({
               </div>
             </div>
             <SeverityChips counts={run.severity_counts} />
+            {onRepeat && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRepeat(run.name);
+                }}
+                title="Start a new scan with the same targets and instruction"
+                className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-lg border border-[#333] px-2.5 py-1 text-xs text-[#aaa] transition-colors hover:border-[#555] hover:text-white"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                Repeat
+              </button>
+            )}
             <ChevronRight className="h-4 w-4 flex-shrink-0 text-[#555] transition-colors group-hover:text-[#aaa]" aria-hidden="true" />
-          </button>
+          </div>
         );
       })}
     </div>

@@ -41,6 +41,18 @@ export function ActionApprovalsProvider({ runName, enabled, transcript, children
   }, [runName, enabled]);
 
   const pending = enabled && state.can_decide ? state.pending : [];
+  const notified = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!pending.length) return;
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    for (const row of pending) {
+      if (notified.current.has(row.approval_id)) continue;
+      notified.current.add(row.approval_id);
+      new Notification("Strix needs your approval", {
+        body: row.summary || "An action is waiting for your decision.",
+      });
+    }
+  }, [pending]);
   const index = Math.max(0, pending.findIndex(row => row.approval_id === selectedId));
   const selected = pending[index];
   const agent = selected ? agents.get(selected.agent_id) : undefined;

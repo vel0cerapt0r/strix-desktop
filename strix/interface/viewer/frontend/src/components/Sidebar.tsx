@@ -235,7 +235,7 @@ export default function Sidebar({
         {/* Navigation */}
         <nav className="relative min-w-[160px] flex-1 overflow-y-auto overflow-x-clip scrollbar-thin pb-10 pt-2">
           <div className="relative flex flex-col gap-px px-2">
-            {canSetup && finished && (
+            {canSetup && (
               <NavItem
                 icon={<Plus className="h-4 w-4" />}
                 label="New scan"

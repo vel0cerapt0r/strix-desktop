@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from strix.config import apply_config_override, load_settings, loader
+from strix.interface.gui import environment as gui_environment
+from strix.interface.gui import presets as gui_presets
 from strix.interface.gui.cli import parse_gui_options
 from strix.interface.tui.backend.controller import TuiController
 from strix.interface.viewer.server import serve
@@ -227,3 +229,88 @@ async def test_desktop_server_exposes_setup_and_switches_to_the_run(
 def test_desktop_server_needs_run_dir_or_provider() -> None:
     with pytest.raises(ValueError, match="run_dir or get_run_dir"):
         serve(open_browser=False)
+
+
+@pytest.mark.asyncio
+async def test_set_credentials_persists_key_and_base() -> None:
+    controller = TuiController(args())
+    result = await controller.handle(
+        "setup.set_credentials", {"api_key": "sk-test", "api_base": "https://api.example.com"}
+    )
+    assert result == {"saved": True}
+    assert load_settings().llm.api_key == "sk-test"
+    assert load_settings().llm.api_base == "https://api.example.com"
+    snapshot = controller.snapshot()
+    assert snapshot["has_api_key"] is True
+    assert snapshot["api_base"] == "https://api.example.com"
+    with pytest.raises(TypeError, match="must be strings"):
+        await controller.handle("setup.set_credentials", {"api_key": 5})
+
+
+def test_presets_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gui_presets, "_PRESETS_PATH", tmp_path / "presets.json")
+    saved = gui_presets.save_preset(" weekly ", [" https://a ", ""], " check auth ", "openai/m")
+    assert saved == {
+        "name": "weekly",
+        "targets": ["https://a"],
+        "instruction": "check auth",
+        "model": "openai/m",
+    }
+    assert gui_presets.list_presets() == [saved]
+    with pytest.raises(ValueError, match="name is required"):
+        gui_presets.save_preset("  ", [], "", "")
+    assert gui_presets.delete_preset("weekly") is True
+    assert gui_presets.delete_preset("weekly") is False
+    assert gui_presets.list_presets() == []
+
+
+def test_environment_check_reports_missing_docker(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gui_environment, "_cache", None)
+    monkeypatch.setattr(gui_environment, "_docker_status", lambda: (False, False, None))
+    env = gui_environment.get_environment()
+    assert env["ok"] is False
+    assert any(issue["id"] == "docker_cli" and issue["blocking"] for issue in env["issues"])
+
+
+def test_desktop_server_extras(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _bundle(tmp_path, monkeypatch)
+    shutdown_calls: list[int] = []
+    httpd, url, token = serve(
+        base_dir=tmp_path / "strix_runs",
+        open_browser=False,
+        get_run_dir=lambda: None,
+        setup_command=lambda command, _payload: {"ok": command},
+        history_unlocked=True,
+        shutdown=lambda: shutdown_calls.append(1),
+        presets=lambda: {"presets": gui_presets.list_presets()},
+        diagnostics=lambda: "diag-text",
+        update_info=lambda: {"current": "1.0", "latest": "1.1", "command": "upgrade"},
+    )
+    try:
+        cookie = _session_cookie(url, token)
+        status, _, body = viewer_get(url + "/api/update")
+        assert status == 200
+        assert json.loads(body)["update"]["latest"] == "1.1"
+        assert _get_status(url + "/api/presets") == 403
+        status, _, body = viewer_get(url + "/api/presets", cookie=cookie)
+        assert status == 200
+        assert json.loads(body) == {"presets": []}
+        req = urllib.request.Request(url + "/api/diagnostics", headers={"Cookie": cookie})  # noqa: S310 - local test server
+        with urllib.request.urlopen(req) as resp:  # noqa: S310 - local test server  # nosec B310
+            assert resp.read() == b"diag-text"
+            assert "strix-diagnostics.txt" in resp.headers.get("Content-Disposition", "")
+        run_dir = _make_run(tmp_path, "dl-run", status="completed", end_time="2026-01-01T00:00:00Z")
+        (run_dir / "penetration_test_report.md").write_text("# Report", encoding="utf-8")
+        req = urllib.request.Request(  # noqa: S310 - local test server
+            url + "/api/report/download?run=dl-run&format=md", headers={"Cookie": cookie}
+        )
+        with urllib.request.urlopen(req) as resp:  # noqa: S310 - local test server  # nosec B310
+            assert resp.read() == b"# Report"
+            assert "strix-report-dl-run.md" in resp.headers.get("Content-Disposition", "")
+        assert _post(url, "/api/setup/queue", {"targets": ["x"]}, cookie=cookie)[0] == 200
+        assert _post(url, "/api/shutdown", {}, cookie=None)[0] == 403
+        assert _post(url, "/api/shutdown", {}, cookie=cookie)[0] == 200
+        assert shutdown_calls == [1]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

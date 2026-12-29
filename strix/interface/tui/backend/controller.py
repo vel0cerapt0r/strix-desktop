@@ -176,9 +176,13 @@ class TuiController:
         """Return small mutable state; histories are streamed as collections."""
         model = ""
         model_options: list[str] = []
+        has_api_key = False
+        api_base = ""
         with contextlib.suppress(Exception):
             llm = load_settings().llm
             model = (llm.model or "").strip()
+            has_api_key = bool(llm.api_key)
+            api_base = llm.api_base or ""
             names = [model, *llm.effort_models]
             stripped = (name.strip() for name in names if isinstance(name, str))
             model_options = list(dict.fromkeys(name for name in stripped if name))
@@ -213,6 +217,8 @@ class TuiController:
             "model_options": [
                 terminal_projection(name, max_string=128) for name in model_options[:32]
             ],
+            "has_api_key": has_api_key,
+            "api_base": terminal_projection(api_base, max_string=256),
             "caido_url": terminal_projection(
                 getattr(self.report_state, "caido_url", None), max_string=1024
             ),
@@ -341,6 +347,7 @@ class TuiController:
             "setup.remove_target": self._remove_target,
             "setup.set_instruction": self._set_instruction,
             "setup.set_model": self._set_model,
+            "setup.set_credentials": self._set_credentials,
             "setup.start": self._start,
             "setup.confirm_mount": self._confirm_mount,
             "agent.send_message": self._send_message,
@@ -388,6 +395,20 @@ class TuiController:
         # base URL, which belong to the same provider connection.
         persist_setting("STRIX_LLM", model)
         return {"model": model}
+
+    async def _set_credentials(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self._require_setup_mutable()
+        api_key = payload.get("api_key", "")
+        api_base = payload.get("api_base", "")
+        if not isinstance(api_key, str) or not isinstance(api_base, str):
+            raise TypeError("api_key and api_base must be strings")
+        api_key = api_key.strip()
+        if api_key:
+            persist_setting("LLM_API_KEY", api_key)
+        if not load_settings().llm.api_key:
+            raise ValueError("Enter an API key")
+        persist_setting("LLM_API_BASE", api_base.strip())
+        return {"saved": True}
 
     async def _start(self, payload: dict[str, Any]) -> dict[str, Any]:
         if self.scan_started or self._start_in_progress:
