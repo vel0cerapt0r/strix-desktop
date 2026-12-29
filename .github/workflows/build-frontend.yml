@@ -28,11 +28,8 @@ jobs:
       - name: Commit
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch v1.8.1 https://github.com/usestrix/strix.git /tmp/strix
-          cp -r /tmp/strix/.github .
-          rm -f .github/workflows/build-frontend.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "Update bundled viewer UI for desktop mode and restore GitHub config"
+          git add strix/interface/viewer/static
+          git commit -m "Update bundled viewer UI for desktop mode"
           git push origin HEAD:main
