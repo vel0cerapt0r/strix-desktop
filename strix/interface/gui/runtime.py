@@ -30,6 +30,7 @@ from strix.core.paths import runs_base_dir
 from strix.interface.gui import presets as gui_presets
 from strix.interface.gui.environment import get_environment
 from strix.interface.gui.instance import claim_instance, release_instance, running_instance
+from strix.interface.gui.tray import TrayIcon
 from strix.interface.tui.backend.live_view import TuiLiveView
 from strix.interface.tui.runtime import GoTuiRuntime
 from strix.interface.update_check import (
@@ -75,6 +76,7 @@ class GuiRuntime(GoTuiRuntime):
         self._url: str | None = None
         self._queue: dict[str, Any] | None = None
         self._log_handler: logging.FileHandler | None = None
+        self._tray: TrayIcon | None = None
 
     # ------------------------------------------------------------------
     # Data handed to the viewer server
@@ -434,6 +436,50 @@ class GuiRuntime(GoTuiRuntime):
         if loop is not None and not loop.is_closed():
             loop.call_soon_threadsafe(self._stop_event.set)
 
+    def _is_scan_running(self) -> bool:
+        task = self.scan_task
+        return task is not None and not task.done()
+
+    def _open_window(self) -> None:
+        url = self._url
+        if url:
+            webbrowser.open(url)
+
+    def _stop_scan_from_tray(self) -> None:
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        future = asyncio.run_coroutine_threadsafe(self._stop_scan_from_ui(), loop)
+
+        def _done(done: Any) -> None:
+            with contextlib.suppress(Exception):
+                done.result()
+
+        future.add_done_callback(_done)
+
+    async def _stop_scan_from_ui(self) -> None:
+        with contextlib.suppress(RuntimeError):
+            await self._stop_scan()
+
+    def _start_tray(self) -> None:
+        if sys.platform != "win32" or self._tray is not None:
+            return
+        tray = TrayIcon(
+            title="Strix",
+            open_window=self._open_window,
+            stop_scan=self._stop_scan_from_tray,
+            quit_app=self._shutdown,
+            is_scan_running=self._is_scan_running,
+        )
+        if tray.start():
+            self._tray = tray
+
+    def _stop_tray(self) -> None:
+        tray = self._tray
+        if tray is not None:
+            self._tray = None
+            tray.stop()
+
     def _hide_console(self) -> None:
         """Hide the console window of the Windows binary; the UI is in the browser."""
         if sys.platform != "win32" or not is_binary_install():
@@ -513,8 +559,10 @@ class GuiRuntime(GoTuiRuntime):
             logger.info("Strix web UI: %s", self._url)
             Console().print(f"Strix web UI: {self._url}", soft_wrap=True)
             self._install_stop_handlers()
+            self._start_tray()
             await self._stop_event.wait()
         finally:
+            self._stop_tray()
             if self._httpd is not None:
                 with contextlib.suppress(Exception):
                     self._httpd.shutdown()

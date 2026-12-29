@@ -196,6 +196,10 @@ datas += collect_data_files('reportlab')
 hiddenimports += collect_submodules('PIL')
 datas += collect_data_files('PIL')
 
+# Windows tray icon (optional dependency; absent on other platforms).
+if sys.platform == 'win32':
+    hiddenimports += collect_submodules('pystray')
+
 excludes = [
     # Sandbox-only packages
     'playwright',

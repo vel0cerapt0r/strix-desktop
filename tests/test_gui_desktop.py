@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import sys
+import types
 import urllib.error
 import urllib.request
 from typing import TYPE_CHECKING
@@ -12,6 +14,7 @@ import pytest
 from strix.config import apply_config_override, load_settings, loader
 from strix.interface.gui import environment as gui_environment
 from strix.interface.gui import presets as gui_presets
+from strix.interface.gui import tray as gui_tray
 from strix.interface.gui.cli import parse_gui_options
 from strix.interface.tui.backend.controller import TuiController
 from strix.interface.viewer.server import serve
@@ -314,3 +317,82 @@ def test_desktop_server_extras(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_tray_icon_start_is_optional(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gui_tray.sys, "platform", "linux")
+    icon = gui_tray.TrayIcon(
+        title="Strix",
+        open_window=lambda: None,
+        stop_scan=lambda: None,
+        quit_app=lambda: None,
+    )
+    assert icon.start() is False
+    icon.stop()
+
+
+def test_tray_icon_menu_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+    running = [False]
+
+    class FakeMenuItem:
+        def __init__(
+            self,
+            text: str,
+            action: object,
+            default: bool = False,
+            enabled: object = True,
+        ) -> None:
+            self.text = text
+            self.action = action
+            self.default = default
+            self.enabled = enabled
+
+    class FakeMenu:
+        def __init__(self, *items: FakeMenuItem) -> None:
+            self.items = {item.text: item for item in items}
+
+    class FakeIcon:
+        instance: FakeIcon | None = None
+
+        def __init__(self, name: str, image: object, title: str, menu: FakeMenu) -> None:
+            self.name = name
+            self.image = image
+            self.title = title
+            self.menu = menu
+            self.stopped = False
+            FakeIcon.instance = self
+
+        def run(self) -> None:
+            return None
+
+        def stop(self) -> None:
+            self.stopped = True
+
+    fake = types.ModuleType("pystray")
+    fake.MenuItem = FakeMenuItem
+    fake.Menu = FakeMenu
+    fake.Icon = FakeIcon
+    monkeypatch.setitem(sys.modules, "pystray", fake)
+    monkeypatch.setattr(gui_tray.sys, "platform", "win32")
+    icon = gui_tray.TrayIcon(
+        title="Strix",
+        open_window=lambda: events.append("open"),
+        stop_scan=lambda: events.append("stop"),
+        quit_app=lambda: events.append("quit"),
+        is_scan_running=lambda: running[0],
+    )
+    assert icon.start() is True
+    fake_icon = FakeIcon.instance
+    assert fake_icon is not None
+    menu = fake_icon.menu.items
+    assert menu["Open Strix"].default is True
+    assert menu["Stop scan"].enabled(None) is False
+    running[0] = True
+    assert menu["Stop scan"].enabled(None) is True
+    menu["Open Strix"].action()
+    menu["Stop scan"].action()
+    menu["Quit"].action()
+    assert events == ["open", "stop", "quit"]
+    icon.stop()
+    assert fake_icon.stopped is True
