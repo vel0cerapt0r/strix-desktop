@@ -96,7 +96,7 @@ export default function NewScanView({
           return;
         }
       }
-      if (trimmedModel && trimmedModel !== setup.model) {
+      if (trimmedModel !== setup.model) {
         const res = await setSetupModel(trimmedModel);
         if (!res.ok) {
           setFormError(res.error);
@@ -127,6 +127,9 @@ export default function NewScanView({
   );
 
   const noTargets = setup.targets.length === 0;
+  // A target typed but not added yet is sent with Start, so the folder is only
+  // used as a workspace when neither a listed target nor a pending one exists.
+  const willUseFolder = noTargets && targetInput.trim().length === 0;
 
   return (
     <div className="min-h-screen bg-black text-white">
@@ -284,7 +287,7 @@ export default function NewScanView({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-black transition-opacity hover:opacity-90 disabled:opacity-50"
               >
                 <Rocket className="h-4 w-4" aria-hidden="true" />
-                {busy ? "Starting…" : noTargets ? "Continue" : "Start scan"}
+                {busy ? "Starting…" : willUseFolder ? "Continue" : "Start scan"}
               </button>
               <span className="text-xs text-[#666]">Scan mode: {setup.scan_mode}</span>
             </div>

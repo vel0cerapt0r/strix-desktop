@@ -70,18 +70,13 @@ class GuiRuntime(GoTuiRuntime):
     def _setup_state(self) -> dict[str, Any]:
         snapshot = self.controller.snapshot()
         run_dir = self._current_run_dir()
-        return {
-            **snapshot,
-            "has_run": run_dir is not None,
-            "run_name": run_dir.name if run_dir is not None else None,
-        }
+        return {**snapshot, "has_run": run_dir is not None}
 
-    def _run_on_loop(self, coro: Any, *, timeout: float = _COMMAND_TIMEOUT) -> dict[str, Any]:
+    def _run_on_loop(self, coro: Any) -> dict[str, Any]:
         loop = self._loop
         if loop is None or loop.is_closed():
             raise RuntimeError("Server is not ready")
-        future = asyncio.run_coroutine_threadsafe(coro, loop)
-        return future.result(timeout=timeout)
+        return asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=_COMMAND_TIMEOUT)
 
     def _setup_command(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
         return self._run_on_loop(self._setup_command_async(command, payload))

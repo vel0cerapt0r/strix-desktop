@@ -122,23 +122,10 @@ export default function App() {
   // This drives the transition to the run view once a scan starts.
   useEffect(() => {
     if (!canSetup) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const tick = async () => {
-      try {
-        const next = await fetchSetup();
-        if (!cancelled) setSetup(next);
-      } catch {
-        /* keep the last known state and try again */
-      }
-      if (!cancelled) timer = setTimeout(tick, 700);
-    };
-    void tick();
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [canSetup]);
+    void refreshSetup();
+    const timer = setInterval(() => void refreshSetup(), 700);
+    return () => clearInterval(timer);
+  }, [canSetup, refreshSetup]);
 
   // Before the first scan starts (or after "New scan") the setup screen shows
   // instead of run data.

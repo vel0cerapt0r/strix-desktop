@@ -271,9 +271,7 @@ export interface SetupMessage {
 }
 
 export interface SetupState {
-  setup_mode: boolean;
   scan_started: boolean;
-  scan_state: string;
   targets: string[];
   working_dir: string;
   pending_mount: string;
@@ -284,7 +282,6 @@ export interface SetupState {
   messages: SetupMessage[];
   error: string | null;
   has_run: boolean;
-  run_name: string | null;
 }
 
 /** GET /api/setup. The desktop start screen state (``strix gui`` only). */
@@ -301,9 +298,7 @@ export async function fetchSetup(): Promise<SetupState> {
         }))
     : [];
   return {
-    setup_mode: obj.setup_mode !== false,
     scan_started: obj.scan_started === true,
-    scan_state: typeof obj.scan_state === "string" ? obj.scan_state : "setup",
     targets,
     working_dir: typeof obj.working_dir === "string" ? obj.working_dir : "",
     pending_mount: typeof obj.pending_mount === "string" ? obj.pending_mount : "",
@@ -316,7 +311,6 @@ export async function fetchSetup(): Promise<SetupState> {
     messages,
     error: typeof obj.error === "string" && obj.error ? obj.error : null,
     has_run: obj.has_run === true,
-    run_name: typeof obj.run_name === "string" ? obj.run_name : null,
   };
 }
 

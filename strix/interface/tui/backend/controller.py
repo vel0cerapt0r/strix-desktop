@@ -179,12 +179,9 @@ class TuiController:
         with contextlib.suppress(Exception):
             llm = load_settings().llm
             model = (llm.model or "").strip()
-            names = [model, *getattr(llm, "effort_models", [])]
-            model_options = [
-                name.strip()
-                for name in dict.fromkeys(names)
-                if isinstance(name, str) and name.strip()
-            ]
+            names = [model, *llm.effort_models]
+            stripped = (name.strip() for name in names if isinstance(name, str))
+            model_options = list(dict.fromkeys(name for name in stripped if name))
         usage: dict[str, Any] = {}
         if self.report_state is not None:
             usage = dict(self.report_state.get_total_llm_usage())

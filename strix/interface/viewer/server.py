@@ -133,12 +133,7 @@ class _ViewerState:
         self.assets_dir = assets_dir
         # The strix_runs directory that holds the launched run; used to
         # enumerate and resolve other runs for the history list.
-        if base_dir is not None:
-            self.base_dir = base_dir
-        elif run_dir is not None:
-            self.base_dir = run_dir.parent
-        else:
-            self.base_dir = runs_base_dir()
+        self.base_dir = base_dir or (run_dir.parent if run_dir is not None else runs_base_dir())
         # Desktop (gui) mode starts with no run yet. The provider returns the
         # active run once the scan has begun, so the same endpoints then serve
         # the live run.

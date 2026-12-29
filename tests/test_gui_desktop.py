@@ -199,11 +199,13 @@ async def test_desktop_server_exposes_setup_and_switches_to_the_run(
         assert _post(url, "/api/setup/start", {"blocked": True}, cookie=cookie)[0] == 409
         assert _post(url, "/api/setup/unknown", {}, cookie=cookie)[0] == 404
         assert _post(url, "/api/setup/model", {"model": "openai/m"}, cookie=cookie)[0] == 200
+        assert _post(url, "/api/setup/new", {}, cookie=cookie)[0] == 200
         assert [name for name, _ in calls] == [
             "setup.add_target",
             "setup.add_target",
             "setup.start",
             "setup.set_model",
+            "setup.new",
         ]
 
         # A scan starts: the same server now serves the live run and history
