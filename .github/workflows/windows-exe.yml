@@ -1,0 +1,57 @@
+name: Windows exe
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  windows-exe:
+    name: Build and smoke test the Windows exe
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Build the Go TUI sidecar
+        working-directory: strix/interface/tui
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\build\sidecar" | Out-Null
+          go build -trimpath -ldflags "-s -w" -o "$env:GITHUB_WORKSPACE\build\sidecar\strix-tui.exe" ./cmd/strix-tui
+
+      - name: Build the exe
+        run: uv run pyinstaller strix.spec --noconfirm
+
+      - name: Check tray dependencies on Windows
+        shell: pwsh
+        run: |
+          uv run python -c "from strix.interface.gui.tray import tray_available; assert tray_available(), 'tray dependencies missing'; print('tray ok')"
+
+      - name: Smoke test the exe
+        run: pwsh -NoProfile -File scripts/smoke_windows.ps1 -Exe dist\strix.exe
+
+      - name: Upload the exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: strix-windows-x86_64
+          path: dist/strix.exe
+          if-no-files-found: error
+          retention-days: 14
