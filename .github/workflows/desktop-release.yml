@@ -46,10 +46,12 @@ jobs:
         run: pwsh -NoProfile -File scripts/smoke_windows.ps1 -Exe dist\strix.exe
       - name: Package
         run: pwsh -NoProfile -File scripts/package_windows.ps1 -Exe dist\strix.exe
+      - name: Add the public signing certificate
+        run: Copy-Item -LiteralPath scripts\windows-codesign.cer -Destination dist\release\strix-windows-codesign.cer -Force
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x86_64
-          path: dist/release/*.zip
+          path: dist/release/*
           if-no-files-found: error
           retention-days: 14
 
