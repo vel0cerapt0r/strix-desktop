@@ -9,8 +9,10 @@
       WIN_CERT_PASSWORD    password of the .pfx file
 
     When either value is missing, the script prints a warning and exits 0
-    so the build stays unsigned. When signing runs, it verifies the result
-    and fails if the Authenticode status is not Valid.
+    so the build stays unsigned. When signing runs, it checks that the exe
+    has a signature from the certificate and fails on other errors. A
+    self-signed certificate is not trusted on this machine, so a status of
+    UnknownError or NotTrusted is accepted with a warning.
 
 .EXAMPLE
     pwsh -NoProfile -File scripts/sign_windows.ps1 -Exe dist\strix.exe
@@ -57,7 +59,13 @@ try {
 
 $sig = Get-AuthenticodeSignature -LiteralPath $Exe
 $sig | Format-List Status, StatusMessage, SignerCertificate
-if ($sig.Status -ne "Valid") {
+if (-not $sig.SignerCertificate) {
+    throw "the exe has no signature: $($sig.Status) $($sig.StatusMessage)"
+}
+if ($sig.Status -notin @("Valid", "UnknownError", "NotTrusted")) {
     throw "signature is not valid: $($sig.Status) $($sig.StatusMessage)"
+}
+if ($sig.Status -ne "Valid") {
+    Write-Host "::warning::The signature is present but this machine does not trust the certificate (self-signed). Users must import the public certificate to trust it."
 }
 Write-Host "Signed: $Exe"

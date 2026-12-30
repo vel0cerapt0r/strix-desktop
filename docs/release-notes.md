@@ -26,11 +26,24 @@ Desktop UI mode for Strix: run scans from a local browser page instead of a term
 
 ## Known limitations
 
-- The Windows exe is not code-signed. Windows SmartScreen can show a warning. Check the file hash against `SHA256SUMS`.
+- The Windows exe is signed with a self-signed certificate. Windows does not trust it until you import `strix-windows-codesign.cer` into the trusted stores. SmartScreen can still show a warning. Check the file hash against `SHA256SUMS`.
 - The Windows smoke test checks the command line, the tray imports, the web UI, the authorized URL, and offline start. It does not check the desktop window or the tray icon. Check those by hand.
 - The macOS build is Intel (x86_64) and is not signed or notarized. On Apple Silicon it needs Rosetta 2. macOS Gatekeeper can block it. Open it with Right-click > Open.
 - To run the AppImage on Linux, FUSE is needed. Without FUSE, run it with `--appimage-extract-and-run`.
 - Docker and an API key for the selected model are needed before a scan can start.
+
+## Windows code signing (self-signed)
+
+The Windows exe is signed with the project's self-signed code-signing certificate. The public certificate is `strix-windows-codesign.cer` in the Assets section.
+
+To trust the publisher on your Windows computer, run these commands in PowerShell in the folder with `strix-windows-codesign.cer`:
+
+```powershell
+Import-Certificate -FilePath .\strix-windows-codesign.cer -CertStoreLocation Cert:\CurrentUser\Root
+Import-Certificate -FilePath .\strix-windows-codesign.cer -CertStoreLocation Cert:\CurrentUser\TrustedPublisher
+```
+
+After that, `Get-AuthenticodeSignature .\strix.exe` shows `Valid`. A self-signed certificate does not give SmartScreen reputation. Windows can still show a warning, and antivirus programs can still flag the file.
 
 ## Checksums
 
