@@ -172,8 +172,29 @@ if ($anonStatus -ne 403) {
 }
 Write-Host "ok: unauthorized requests are rejected"
 
-if (-not $proc.HasExited) {
+# Stop the server through its own API so it releases its instance file,
+# then make sure the port is free before the next start.
+try {
+    Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/shutdown" -Method Post -ContentType "application/json" `
+        -Body "{}" -UseBasicParsing -WebSession $session -TimeoutSec 10 | Out-Null
+} catch {
+    # Older builds or an already stopped server: fall through to the force stop.
+}
+if (-not $proc.WaitForExit(15000)) {
     Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    $null = $proc.WaitForExit(10000)
+}
+$freeDeadline = (Get-Date).AddSeconds(15)
+while ((Get-Date) -lt $freeDeadline) {
+    $stillUp = $false
+    try {
+        Invoke-WebRequest -Uri "http://127.0.0.1:$Port/" -UseBasicParsing -TimeoutSec 2 | Out-Null
+        $stillUp = $true
+    } catch {
+        $stillUp = $false
+    }
+    if (-not $stillUp) { break }
+    Start-Sleep -Seconds 1
 }
 
 # 5. With outbound network blocked, the UI still starts and answers.
