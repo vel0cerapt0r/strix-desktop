@@ -1,1 +1,36 @@
-placeholder
+name: Verify release assets
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Download the latest release and check SHA256SUMS
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Verify the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)"
+          echo "release: ${TAG}"
+          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          mkdir -p dl
+          cd dl
+          curl -fsSL -o SHA256SUMS "${BASE}/SHA256SUMS"
+          cat SHA256SUMS
+          while read -r _hash name; do
+            [ -n "${name}" ] || continue
+            echo "downloading ${name}"
+            curl -fsSL -o "${name}" "${BASE}/${name}"
+          done < SHA256SUMS
+          sha256sum -c SHA256SUMS
+          echo "All release assets match SHA256SUMS."
