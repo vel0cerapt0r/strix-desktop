@@ -8,7 +8,7 @@ Desktop UI mode for Strix: run scans from a local browser page instead of a term
 - Credential settings, scan presets, a scan queue, and run downloads.
 - Diagnostics page for the local environment.
 - Optional Windows tray icon: open the window, stop the scan, quit.
-- Builds for Windows, Linux (AppImage and tar.gz), and macOS (Apple Silicon and Intel).
+- Builds for Windows, Linux (AppImage and tar.gz), and macOS (Intel).
 
 ## Changes in __VERSION__
 
@@ -28,7 +28,7 @@ Desktop UI mode for Strix: run scans from a local browser page instead of a term
 
 - The Windows exe is not code-signed. Windows SmartScreen can show a warning. Check the file hash against `SHA256SUMS`.
 - The Windows smoke test checks the command line, the tray imports, the web UI, the authorized URL, and offline start. It does not check the desktop window or the tray icon. Check those by hand.
-- The macOS builds are not signed or notarized. macOS Gatekeeper can block them. Open them with Right-click > Open.
+- The macOS build is Intel (x86_64) and is not signed or notarized. On Apple Silicon it needs Rosetta 2. macOS Gatekeeper can block it. Open it with Right-click > Open.
 - To run the AppImage on Linux, FUSE is needed. Without FUSE, run it with `--appimage-extract-and-run`.
 - Docker and an API key for the selected model are needed before a scan can start.
 
