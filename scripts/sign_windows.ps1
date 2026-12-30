@@ -7,7 +7,10 @@
     Reads the certificate from two environment variables:
       WIN_CERT_PFX_BASE64  base64 text of a .pfx file
       WIN_CERT_PASSWORD    password of the .pfx file
-    Exits with an error when either value is missing.
+
+    When either value is missing, the script prints a warning and exits 0
+    so the build stays unsigned. When signing runs, it verifies the result
+    and fails if the Authenticode status is not Valid.
 
 .EXAMPLE
     pwsh -NoProfile -File scripts/sign_windows.ps1 -Exe dist\strix.exe
@@ -22,7 +25,9 @@ $ErrorActionPreference = "Stop"
 $b64 = $env:WIN_CERT_PFX_BASE64
 $password = $env:WIN_CERT_PASSWORD
 if ([string]::IsNullOrEmpty($b64) -or [string]::IsNullOrEmpty($password)) {
-    throw "WIN_CERT_PFX_BASE64 and WIN_CERT_PASSWORD are required"
+    Write-Host "::warning::Code-signing certificate is not configured. Set WIN_CERT_PFX_BASE64 and WIN_CERT_PASSWORD to sign the exe."
+    Write-Host "Skipping signing: the exe will be unsigned."
+    exit 0
 }
 if (-not (Test-Path -LiteralPath $Exe)) {
     throw "not found: $Exe"
@@ -30,7 +35,11 @@ if (-not (Test-Path -LiteralPath $Exe)) {
 
 $tempDir = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
 $pfx = Join-Path $tempDir "strix-sign.pfx"
-[IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($b64))
+try {
+    [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($b64))
+} catch {
+    throw "WIN_CERT_PFX_BASE64 is not valid base64: $($_.Exception.Message)"
+}
 
 try {
     $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
@@ -46,4 +55,9 @@ try {
     Remove-Item -Force -LiteralPath $pfx -ErrorAction SilentlyContinue
 }
 
-Get-AuthenticodeSignature $Exe | Format-List Status, SignerCertificate
+$sig = Get-AuthenticodeSignature -LiteralPath $Exe
+$sig | Format-List Status, StatusMessage, SignerCertificate
+if ($sig.Status -ne "Valid") {
+    throw "signature is not valid: $($sig.Status) $($sig.StatusMessage)"
+}
+Write-Host "Signed: $Exe"
