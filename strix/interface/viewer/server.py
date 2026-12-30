@@ -683,6 +683,10 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
             except RuntimeError as exc:
                 self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
                 return
+            except Exception as exc:  # noqa: BLE001 - keep the UI informed, do not drop the request
+                logger.exception("Setup command %s failed", command)
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+                return
             self._send_json(HTTPStatus.OK, {"ok": True, **result})
 
         def _handle_steer(self) -> None:

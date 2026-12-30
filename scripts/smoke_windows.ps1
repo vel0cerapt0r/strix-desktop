@@ -175,5 +175,83 @@ Write-Host "ok: unauthorized requests are rejected"
 if (-not $proc.HasExited) {
     Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
 }
+
+# 5. With outbound network blocked, the UI still starts and answers.
+$offlinePort = $Port + 1
+$offlineOutLog = Join-Path $env:TEMP "strix-smoke-offline.out.log"
+$offlineErrLog = Join-Path $env:TEMP "strix-smoke-offline.err.log"
+Remove-Item -LiteralPath $offlineOutLog, $offlineErrLog -ErrorAction SilentlyContinue
+$proxyNames = @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "NO_PROXY", "no_proxy", "STRIX_TELEMETRY")
+$savedEnv = @{}
+foreach ($name in $proxyNames) {
+    $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
+}
+$offlineProc = $null
+$offlineError = $null
+try {
+    foreach ($name in @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")) {
+        Set-Item -Path "Env:$name" -Value "http://127.0.0.1:9"
+    }
+    $env:NO_PROXY = "127.0.0.1,localhost"
+    $env:no_proxy = "127.0.0.1,localhost"
+    $env:STRIX_TELEMETRY = "false"
+
+    $offlineProc = Start-Process -FilePath $ExePath `
+        -ArgumentList @("gui", "--host", "127.0.0.1", "--port", "$offlinePort", "--no-open") `
+        -PassThru `
+        -RedirectStandardOutput $offlineOutLog `
+        -RedirectStandardError $offlineErrLog
+
+    $offlineDeadline = (Get-Date).AddSeconds(60)
+    $offlineServed = $false
+    while ((Get-Date) -lt $offlineDeadline) {
+        Start-Sleep -Seconds 2
+        if ($offlineProc.HasExited) { break }
+        try {
+            $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$offlinePort/" -UseBasicParsing -TimeoutSec 5
+            if ($resp.StatusCode -eq 200) { $offlineServed = $true; break }
+        } catch {
+            # Keep polling until the deadline.
+        }
+    }
+    $offlineStdout = Get-Content -LiteralPath $offlineOutLog -Raw -ErrorAction SilentlyContinue
+    if (-not $offlineServed) {
+        $offlineError = "the web UI did not answer with outbound network blocked`n$offlineStdout"
+    } elseif ($offlineStdout -notmatch "Strix web UI:\s*(\S+)") {
+        $offlineError = "the exe did not print its web UI address with outbound network blocked`n$offlineStdout"
+    } else {
+        $offlineUrl = $Matches[1].Trim()
+        if ($offlineUrl -notmatch "^http://127\.0\.0\.1:$offlinePort/\?token=") {
+            $offlineError = "offline URL does not point at port $offlinePort`n$offlineUrl"
+        } else {
+            try {
+                $offlineSession = $null
+                $offlineAuth = Invoke-WebRequest -Uri $offlineUrl -UseBasicParsing -SessionVariable offlineSession -TimeoutSec 10
+                if ($offlineAuth.StatusCode -ne 200) { throw "status $($offlineAuth.StatusCode)" }
+                $offlineSetup = Invoke-WebRequest -Uri "http://127.0.0.1:$offlinePort/api/setup" -UseBasicParsing -WebSession $offlineSession -TimeoutSec 10
+                if ($offlineSetup.StatusCode -ne 200) { throw "status $($offlineSetup.StatusCode)" }
+                if ($offlineSetup.Content -notmatch "setup_mode") { throw "unexpected body" }
+            } catch {
+                $offlineError = "the UI did not authorize a session with outbound network blocked`n$_"
+            }
+        }
+    }
+} finally {
+    if ($offlineProc -and -not $offlineProc.HasExited) {
+        Stop-Process -Id $offlineProc.Id -Force -ErrorAction SilentlyContinue
+    }
+    foreach ($name in $proxyNames) {
+        if ($null -eq $savedEnv[$name]) {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+        } else {
+            Set-Item -Path "Env:$name" -Value $savedEnv[$name]
+        }
+    }
+}
+if ($offlineError) {
+    Fail $offlineError
+}
+Write-Host "ok: the web UI starts with outbound network blocked"
+
 Write-Host "note: the desktop window and the tray icon are not checked by this script"
 Write-Host "PASS"

@@ -52,6 +52,7 @@ logger = logging.getLogger(__name__)
 # A start command runs model preflight and run preparation; allow for a slow
 # provider handshake without hanging the browser request forever.
 _COMMAND_TIMEOUT = 180.0
+_STOP_TIMEOUT = 20.0
 _LOG_PATH = Path.home() / ".strix" / "gui.log"
 
 
@@ -136,8 +137,17 @@ class GuiRuntime(GoTuiRuntime):
     def _run_on_loop(self, coro: Any) -> dict[str, Any]:
         loop = self._loop
         if loop is None or loop.is_closed():
+            coro.close()
             raise RuntimeError("Server is not ready")
-        return asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=_COMMAND_TIMEOUT)
+        future = asyncio.run_coroutine_threadsafe(coro, loop)
+        try:
+            return future.result(timeout=_COMMAND_TIMEOUT)
+        except TimeoutError as exc:
+            # Stop the pending command instead of letting it act later.
+            future.cancel()
+            raise RuntimeError(
+                f"The command did not finish within {int(_COMMAND_TIMEOUT)} seconds"
+            ) from exc
 
     def _setup_command(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
         # Runs on the HTTP handler thread; Docker work may block here without
@@ -217,7 +227,11 @@ class GuiRuntime(GoTuiRuntime):
             raise RuntimeError("No scan is running")
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
-            await task
+            try:
+                # A scan that ignores cancellation must not block the stop request.
+                await asyncio.wait_for(task, timeout=_STOP_TIMEOUT)
+            except TimeoutError:
+                logger.warning("Scan task did not stop within %s seconds", int(_STOP_TIMEOUT))
         if self.report_state is not None:
             with contextlib.suppress(Exception):
                 self.report_state.cleanup(status="stopped")
