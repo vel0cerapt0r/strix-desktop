@@ -36,7 +36,6 @@ jobs:
       - name: Build the exe
         run: uv run pyinstaller strix.spec --noconfirm
       - name: Sign the exe
-        if: env.WIN_CERT_PFX_BASE64 != '' && env.WIN_CERT_PASSWORD != ''
         env:
           WIN_CERT_PFX_BASE64: ${{ secrets.WIN_CERT_PFX_BASE64 }}
           WIN_CERT_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
