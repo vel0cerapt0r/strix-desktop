@@ -90,17 +90,9 @@ jobs:
           retention-days: 14
 
   macos:
-    name: macOS ${{ matrix.target }}
-    runs-on: ${{ matrix.os }}
+    name: macOS x86_64
+    runs-on: macos-15-intel
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-14
-            target: macos-arm64
-          - os: macos-15-intel
-            target: macos-x86_64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -124,10 +116,10 @@ jobs:
       - name: Smoke test the binary
         run: bash scripts/smoke_unix.sh dist/strix
       - name: Package
-        run: bash scripts/package_unix.sh ${{ matrix.target }}
+        run: bash scripts/package_unix.sh macos-x86_64
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.target }}
+          name: macos-x86_64
           path: dist/release/*.tar.gz
           if-no-files-found: error
           retention-days: 14
