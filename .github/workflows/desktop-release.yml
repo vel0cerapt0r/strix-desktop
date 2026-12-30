@@ -143,9 +143,19 @@ jobs:
           cd release
           find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS
           cat SHA256SUMS
+          sha256sum -c SHA256SUMS
           cd ..
           sed "s/__VERSION__/${GITHUB_REF_NAME#v}/g" docs/release-notes.md > release-notes.md
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file release-notes.md release/*
+      - name: Check the uploaded assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | sort > uploaded.txt
+          find release -maxdepth 1 -type f -printf '%f\n' | sort > expected.txt
+          diff -u expected.txt uploaded.txt
+          echo "All release assets are uploaded."
